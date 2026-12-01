@@ -1,4 +1,5 @@
 import os
+import subprocess
 import asyncio
 import datetime
 from threading import Thread
@@ -58,11 +59,20 @@ async def announce_time(hour: int, force: bool = False):
 
     log(f"[{hour:02d}:00] В канале {len(humans)} чел. Подключаюсь...")
 
-    # Генерируем озвучку через Google TTS (не блокируется на Render)
+    # Генерируем озвучку через Google TTS и конвертируем в чистый WAV 48kHz с мужским тембром
     phrase = get_time_phrase(hour)
-    audio_file = "time.mp3"
+    raw_file = "raw.mp3"
+    final_file = "voice.wav"
+    
     tts = gTTS(text=phrase, lang="ru")
-    tts.save(audio_file)
+    tts.save(raw_file)
+
+    # Конвертируем в стандартный формат Discord (48000 Гц, 2 канала) с понижением тона
+    subprocess.run([
+        "ffmpeg", "-y", "-i", raw_file,
+        "-af", "asetrate=24000*0.80,aresample=48000,atempo=1.25",
+        "-ac", "2", "-ar", "48000", final_file
+    ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     vc = None
     try:
@@ -75,10 +85,10 @@ async def announce_time(hour: int, force: bool = False):
             await asyncio.sleep(0.2)
             wait_attempts += 1
 
-        # Пауза 1.5 сек, чтобы не обрезать начало фразы
-        await asyncio.sleep(1.5)
+        # Пауза 2.0 сек для завершения DAVE-рукопожатия Discord
+        await asyncio.sleep(2.0)
 
-        # 4. Произносим фразу
+        # 4. Произносим готовый WAV-файл
         play_done = asyncio.Event()
 
         def after_playing(error):
@@ -86,7 +96,7 @@ async def announce_time(hour: int, force: bool = False):
                 log(f"[Ошибка воспроизведения]: {error}")
             client.loop.call_soon_threadsafe(play_done.set)
 
-        vc.play(discord.FFmpegPCMAudio(audio_file), after=after_playing)
+        vc.play(discord.FFmpegPCMAudio(final_file), after=after_playing)
         await asyncio.wait_for(play_done.wait(), timeout=20.0)
 
         await asyncio.sleep(1.0)
