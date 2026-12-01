@@ -14,7 +14,7 @@ TIMEZONE = datetime.timezone(datetime.timedelta(hours=4))  # UTC+4 (Сарато
 # Мини-сервер для Koyeb Health Check
 app = Flask(__name__)
 
-@app.route("/")
+@app.route("/", methods=["GET", "HEAD"])
 def home():
     return "Бот-часовщик в строю!"
 
