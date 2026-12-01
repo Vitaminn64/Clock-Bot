@@ -4,13 +4,12 @@ import datetime
 from threading import Thread
 from flask import Flask
 import discord
-import edge_tts
+from gtts import gTTS
 
 # Настройки из переменных окружения Render
 TOKEN = os.environ.get("DISCORD_TOKEN")
 CHANNEL_ID = int(os.environ.get("VOICE_CHANNEL_ID", "0"))
 TIMEZONE = datetime.timezone(datetime.timedelta(hours=4))  # UTC+4 (Саратов)
-VOICE_NAME = "ru-RU-DmitryNeural"  # Естественный мужской голос (Дмитрий)
 
 # Мини-сервер для Health Check
 app = Flask(__name__)
@@ -59,11 +58,11 @@ async def announce_time(hour: int, force: bool = False):
 
     log(f"[{hour:02d}:00] В канале {len(humans)} чел. Подключаюсь...")
 
-    # Генерируем мужскую озвучку через Edge TTS
+    # Генерируем озвучку через Google TTS (не блокируется на Render)
     phrase = get_time_phrase(hour)
     audio_file = "time.mp3"
-    communicate = edge_tts.Communicate(phrase, VOICE_NAME)
-    await communicate.save(audio_file)
+    tts = gTTS(text=phrase, lang="ru")
+    tts.save(audio_file)
 
     vc = None
     try:
