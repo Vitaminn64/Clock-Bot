@@ -5,7 +5,6 @@ import datetime
 from threading import Thread
 from flask import Flask
 import discord
-from gtts import gTTS
 
 # Настройки из переменных окружения Render
 TOKEN = os.environ.get("DISCORD_TOKEN")
@@ -59,20 +58,23 @@ async def announce_time(hour: int, force: bool = False):
 
     log(f"[{hour:02d}:00] В канале {len(humans)} чел. Подключаюсь...")
 
-    # Генерируем озвучку через Google TTS и конвертируем в чистый WAV 48kHz с мужским тембром
+    # Генерируем мужской голос локально через espeak-ng (-v ru -p 35 -s 135)
     phrase = get_time_phrase(hour)
-    raw_file = "raw.mp3"
-    final_file = "voice.wav"
-    
-    tts = gTTS(text=phrase, lang="ru")
-    tts.save(raw_file)
+    raw_wav = "raw.wav"
+    final_wav = "voice.wav"
 
-    # Конвертируем в стандартный формат Discord (48000 Гц, 2 канала) с понижением тона
     subprocess.run([
-        "ffmpeg", "-y", "-i", raw_file,
-        "-af", "asetrate=24000*0.80,aresample=48000,atempo=1.25",
-        "-ac", "2", "-ar", "48000", final_file
+        "espeak-ng", "-v", "ru", "-p", "35", "-s", "135", "-w", raw_wav, phrase
+    ], check=True)
+
+    # Конвертируем в стандарт Discord (48000 Гц, стерео, громкость +6дБ)
+    subprocess.run([
+        "ffmpeg", "-y", "-i", raw_wav,
+        "-af", "volume=6dB", "-ac", "2", "-ar", "48000", final_wav
     ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    file_size = os.path.getsize(final_wav) if os.path.exists(final_wav) else 0
+    log(f"[{hour:02d}:00] Аудиофайл готов ({file_size} байт).")
 
     vc = None
     try:
@@ -85,10 +87,10 @@ async def announce_time(hour: int, force: bool = False):
             await asyncio.sleep(0.2)
             wait_attempts += 1
 
-        # Пауза 2.0 сек для завершения DAVE-рукопожатия Discord
+        # Пауза 2.0 сек для завершения шифрования
         await asyncio.sleep(2.0)
 
-        # 4. Произносим готовый WAV-файл
+        # 4. Произносим фразу
         play_done = asyncio.Event()
 
         def after_playing(error):
@@ -96,7 +98,7 @@ async def announce_time(hour: int, force: bool = False):
                 log(f"[Ошибка воспроизведения]: {error}")
             client.loop.call_soon_threadsafe(play_done.set)
 
-        vc.play(discord.FFmpegPCMAudio(final_file), after=after_playing)
+        vc.play(discord.FFmpegPCMAudio(final_wav), after=after_playing)
         await asyncio.wait_for(play_done.wait(), timeout=20.0)
 
         await asyncio.sleep(1.0)
