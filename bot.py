@@ -33,18 +33,7 @@ client = discord.Client(intents=intents)
 def log(msg: str):
     print(msg, flush=True)
 
-def get_time_phrase(hour: int) -> str:
-    if hour == 0:
-        return "Полночь. Ноль часов."
-    if hour in (1, 21):
-        word = "час"
-    elif hour in (2, 3, 4, 22, 23):
-        word = "часа"
-    else:
-        word = "часов"
-    return f"Точное время: {hour} {word} ровно."
-
-async def announce_time(hour: int, force: bool = False):
+async def announce_time(hour: int):
     channel = client.get_channel(CHANNEL_ID)
     if not channel or not isinstance(channel, discord.VoiceChannel):
         log(f"[Ошибка] Голосовой канал с ID {CHANNEL_ID} не найден.")
@@ -52,27 +41,25 @@ async def announce_time(hour: int, force: bool = False):
 
     # 1. Проверяем, есть ли в канале живые участники (не боты)
     humans = [m for m in channel.members if not m.bot]
-    if not humans and not force:
+    if not humans:
         log(f"[{hour:02d}:00] В канале никого нет, остаюсь на месте.")
         return
 
-    log(f"[{hour:02d}:00] В канале {len(humans)} чел. Подключаюсь...")
-
-    # Генерируем живой мужской голос Александр через RHVoice
-    phrase = get_time_phrase(hour)
-    raw_wav = "raw.wav"
+    # Определяем путь к файлу в папке sounds: 0 часов -> sounds/24.mp3, остальные -> sounds/{hour}.mp3
+    file_num = 24 if hour == 0 else hour
+    source_mp3 = os.path.join("sounds", f"{file_num}.mp3")
     final_wav = "voice.wav"
 
-    subprocess.run(
-        ["RHVoice-test", "-p", "aleksandr", "-o", raw_wav],
-        input=phrase.encode("utf-8"),
-        check=True
-    )
+    if not os.path.exists(source_mp3):
+        log(f"[Ошибка] Аудиофайл {source_mp3} не найден!")
+        return
 
-    # Конвертируем в стандарт Discord (48000 Гц, стерео, громкость +4дБ)
+    log(f"[{hour:02d}:00] В канале {len(humans)} чел. Готовлю {source_mp3}...")
+
+    # Конвертируем MP3 в чистый формат Discord (48000 Гц, стерео)
     subprocess.run([
-        "ffmpeg", "-y", "-i", raw_wav,
-        "-af", "volume=4dB", "-ac", "2", "-ar", "48000", final_wav
+        "ffmpeg", "-y", "-i", source_mp3,
+        "-ac", "2", "-ar", "48000", final_wav
     ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     vc = None
@@ -86,10 +73,10 @@ async def announce_time(hour: int, force: bool = False):
             await asyncio.sleep(0.2)
             wait_attempts += 1
 
-        # Пауза 1.5 сек для завершения шифрования
+        # Пауза 1.5 сек, чтобы Discord прогрузил звук и не обрезал начало записи
         await asyncio.sleep(1.5)
 
-        # 4. Произносим фразу
+        # 4. Воспроизводим запись
         play_done = asyncio.Event()
 
         def after_playing(error):
@@ -98,10 +85,10 @@ async def announce_time(hour: int, force: bool = False):
             client.loop.call_soon_threadsafe(play_done.set)
 
         vc.play(discord.FFmpegPCMAudio(final_wav), after=after_playing)
-        await asyncio.wait_for(play_done.wait(), timeout=20.0)
+        await asyncio.wait_for(play_done.wait(), timeout=30.0)
 
         await asyncio.sleep(1.0)
-        log(f"[{hour:02d}:00] Фраза «{phrase}» успешно озвучена.")
+        log(f"[{hour:02d}:00] Запись {source_mp3} успешно воспроизведена.")
 
     except Exception as e:
         log(f"[{hour:02d}:00] Сбой во время работы в канале: {e}")
@@ -115,12 +102,11 @@ async def announce_time(hour: int, force: bool = False):
 async def clock_scheduler():
     await client.wait_until_ready()
     log("Планировщик часов запущен.")
-    
-    # Тестовый заход через 3 секунды после запуска бота
+
+    # Тестовый запуск через 3 секунды после старта (проигрывает файл текущего часа, если в канале есть люди)
     await asyncio.sleep(3)
-    now_test = datetime.datetime.now(TIMEZONE)
     log("Запускаю тестовую проверку звука...")
-    await announce_time(now_test.hour, force=True)
+    await announce_time(datetime.datetime.now(TIMEZONE).hour)
 
     # Основной цикл ожидания каждого ровного часа
     while not client.is_closed():
