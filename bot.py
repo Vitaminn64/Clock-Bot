@@ -1,0 +1,132 @@
+import os
+import asyncio
+import datetime
+from threading import Thread
+from flask import Flask
+import discord
+from gtts import gTTS
+
+# Настройки из переменных окружения Koyeb
+TOKEN = os.environ.get("DISCORD_TOKEN")
+CHANNEL_ID = int(os.environ.get("VOICE_CHANNEL_ID", "0"))
+TIMEZONE = datetime.timezone(datetime.timedelta(hours=4))  # UTC+4 (Саратов)
+
+# Мини-сервер для Koyeb Health Check
+app = Flask(__name__)
+
+@app.route("/")
+def home():
+    return "Бот-часовщик в строю!"
+
+def run_web():
+    app.run(host="0.0.0.0", port=8000)
+
+# Права (Intents) бота
+intents = discord.Intents.default()
+intents.guilds = True
+intents.voice_states = True
+intents.members = True
+
+client = discord.Client(intents=intents)
+
+def get_time_phrase(hour: int) -> str:
+    if hour == 0:
+        return "Полночь. Ноль часов."
+    if hour in (1, 21):
+        word = "час"
+    elif hour in (2, 3, 4, 22, 23):
+        word = "часа"
+    else:
+        word = "часов"
+    return f"Точное время: {hour} {word} ровно."
+
+async def announce_time(hour: int):
+    channel = client.get_channel(CHANNEL_ID)
+    if not channel or not isinstance(channel, discord.VoiceChannel):
+        print(f"[Ошибка] Голосовой канал с ID {CHANNEL_ID} не найден.")
+        return
+
+    # 1. Проверяем, есть ли в канале живые участники (не боты)
+    humans = [m for m in channel.members if not m.bot]
+    if not humans:
+        print(f"[{hour:02d}:00] В канале никого нет, остаюсь на месте.")
+        return
+
+    print(f"[{hour:02d}:00] В канале {len(humans)} чел. Подключаюсь...")
+
+    # Заранее генерируем аудиофайл до входа в канал
+    phrase = get_time_phrase(hour)
+    audio_file = "time.mp3"
+    tts = gTTS(text=phrase, lang="ru")
+    tts.save(audio_file)
+
+    vc = None
+    try:
+        # 2. Заходим в голосовой канал
+        vc = await channel.connect(timeout=15.0, reconnect=False)
+
+        # 3. Ждём полного установления голосового соединения
+        wait_attempts = 0
+        while not vc.is_connected() and wait_attempts < 30:
+            await asyncio.sleep(0.2)
+            wait_attempts += 1
+
+        # Пауза, чтобы Discord прогрузил аудиопоток и не обрезал начало фразы
+        await asyncio.sleep(1.5)
+
+        # 4. Произносим фразу
+        play_done = asyncio.Event()
+
+        def after_playing(error):
+            if error:
+                print(f"[Ошибка воспроизведения]: {error}")
+            client.loop.call_soon_threadsafe(play_done.set)
+
+        vc.play(discord.FFmpegPCMAudio(audio_file), after=after_playing)
+        
+        # Ждём строго до конца аудиофайла
+        await asyncio.wait_for(play_done.wait(), timeout=20.0)
+
+        # Небольшая пауза в конце перед выходом
+        await asyncio.sleep(1.0)
+        print(f"[{hour:02d}:00] Фраза «{phrase}» успешно озвучена.")
+
+    except Exception as e:
+        print(f"[{hour:02d}:00] Сбой во время работы в канале: {e}")
+
+    finally:
+        # 5. Гарантированно выходим из канала при любом исходе
+        if vc and vc.is_connected():
+            await vc.disconnect(force=True)
+            print(f"[{hour:02d}:00] Вышел из канала.")
+
+async def clock_scheduler():
+    await client.wait_until_ready()
+    print("Планировщик часов запущен.")
+    
+    while not client.is_closed():
+        now = datetime.datetime.now(TIMEZONE)
+        # Вычисляем точное время следующего ровного часа
+        next_hour = (now + datetime.timedelta(hours=1)).replace(minute=0, second=0, microsecond=0)
+        sleep_seconds = (next_hour - now).total_seconds()
+        
+        print(f"Следующая проверка в {next_hour.strftime('%H:%M:%S')} (через {int(sleep_seconds)} сек.)")
+        await asyncio.sleep(sleep_seconds)
+        
+        # Запускаем проверку и озвучку
+        current_time = datetime.datetime.now(TIMEZONE)
+        await announce_time(current_time.hour)
+        
+        # Страховочная пауза 5 секунд
+        await asyncio.sleep(5)
+
+@client.event
+async def on_ready():
+    print(f"Бот {client.user} подключён к Discord!")
+    if not getattr(client, "scheduler_started", False):
+        client.scheduler_started = True
+        client.loop.create_task(clock_scheduler())
+
+if __name__ == "__main__":
+    Thread(target=run_web, daemon=True).start()
+    client.run(TOKEN)
