@@ -2,6 +2,7 @@ import os
 import subprocess
 import asyncio
 import datetime
+import urllib.request
 from threading import Thread
 from flask import Flask
 import discord
@@ -10,6 +11,7 @@ import discord
 TOKEN = os.environ.get("DISCORD_TOKEN")
 CHANNEL_ID = int(os.environ.get("VOICE_CHANNEL_ID", "0"))
 TIMEZONE = datetime.timezone(datetime.timedelta(hours=4))  # UTC+4 (Саратов)
+SELF_URL = "https://clock-bot-0e9b.onrender.com"
 
 # Мини-сервер для Health Check
 app = Flask(__name__)
@@ -32,6 +34,17 @@ client = discord.Client(intents=intents)
 
 def log(msg: str):
     print(msg, flush=True)
+
+async def keep_alive():
+    """Пингует свой внешний адрес каждые 10 минут, чтобы Render не усыплял контейнер"""
+    await client.wait_until_ready()
+    while not client.is_closed():
+        await asyncio.sleep(600)  # 10 минут
+        try:
+            await asyncio.to_thread(urllib.request.urlopen, SELF_URL, timeout=10)
+            log("[Keep-Alive] Пинг выполнен успешно.")
+        except Exception as e:
+            log(f"[Keep-Alive] Ошибка пинга: {e}")
 
 async def announce_time(hour: int):
     channel = client.get_channel(CHANNEL_ID)
@@ -103,11 +116,6 @@ async def clock_scheduler():
     await client.wait_until_ready()
     log("Планировщик часов запущен.")
 
-    # Тестовый запуск через 3 секунды после старта (проигрывает файл текущего часа, если в канале есть люди)
-    await asyncio.sleep(3)
-    log("Запускаю тестовую проверку звука...")
-    await announce_time(datetime.datetime.now(TIMEZONE).hour)
-
     # Основной цикл ожидания каждого ровного часа
     while not client.is_closed():
         now = datetime.datetime.now(TIMEZONE)
@@ -127,7 +135,9 @@ async def on_ready():
     if not getattr(client, "scheduler_started", False):
         client.scheduler_started = True
         client.loop.create_task(clock_scheduler())
+        client.loop.create_task(keep_alive())
 
 if __name__ == "__main__":
     Thread(target=run_web, daemon=True).start()
     client.run(TOKEN)
+
