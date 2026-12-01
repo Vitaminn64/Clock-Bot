@@ -1,6 +1,9 @@
 FROM python:3.11-slim
 
-RUN apt-get update && apt-get install -y ffmpeg rhvoice rhvoice-russian && rm -rf /var/lib/apt/lists/*
+RUN sed -i 's/Components: main/Components: main contrib non-free non-free-firmware/g' /etc/apt/sources.list.d/debian.sources \
+    && apt-get update \
+    && apt-get install -y ffmpeg rhvoice rhvoice-russian \
+    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 COPY requirements.txt .
