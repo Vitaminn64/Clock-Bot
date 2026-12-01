@@ -58,23 +58,22 @@ async def announce_time(hour: int, force: bool = False):
 
     log(f"[{hour:02d}:00] В канале {len(humans)} чел. Подключаюсь...")
 
-    # Генерируем мужской голос локально через espeak-ng (-v ru -p 35 -s 135)
+    # Генерируем живой мужской голос Александр через RHVoice
     phrase = get_time_phrase(hour)
     raw_wav = "raw.wav"
     final_wav = "voice.wav"
 
-    subprocess.run([
-        "espeak-ng", "-v", "ru", "-p", "35", "-s", "135", "-w", raw_wav, phrase
-    ], check=True)
+    subprocess.run(
+        ["RHVoice-test", "-p", "aleksandr", "-o", raw_wav],
+        input=phrase.encode("utf-8"),
+        check=True
+    )
 
-    # Конвертируем в стандарт Discord (48000 Гц, стерео, громкость +6дБ)
+    # Конвертируем в стандарт Discord (48000 Гц, стерео, громкость +4дБ)
     subprocess.run([
         "ffmpeg", "-y", "-i", raw_wav,
-        "-af", "volume=6dB", "-ac", "2", "-ar", "48000", final_wav
+        "-af", "volume=4dB", "-ac", "2", "-ar", "48000", final_wav
     ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-    file_size = os.path.getsize(final_wav) if os.path.exists(final_wav) else 0
-    log(f"[{hour:02d}:00] Аудиофайл готов ({file_size} байт).")
 
     vc = None
     try:
@@ -87,8 +86,8 @@ async def announce_time(hour: int, force: bool = False):
             await asyncio.sleep(0.2)
             wait_attempts += 1
 
-        # Пауза 2.0 сек для завершения шифрования
-        await asyncio.sleep(2.0)
+        # Пауза 1.5 сек для завершения шифрования
+        await asyncio.sleep(1.5)
 
         # 4. Произносим фразу
         play_done = asyncio.Event()
